@@ -1,0 +1,44 @@
+name: xRelay interop trial
+on:
+  push:
+    branches: [test/xrelay-interop]
+permissions:
+  contents: read
+jobs:
+  interop:
+    if: github.repository == 'WeiStaring/moq-interop-runner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and check registration
+        run: |
+          docker build -t xrelay-interop:latest -f adapters/xrelay/Dockerfile.relay adapters/xrelay
+          docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' xrelay-interop:latest
+          python3 -m pip install --quiet jsonschema
+          ./validate-registration.sh --impl xrelay
+          ./generate-certs.sh ./certs
+      - name: Pull draft-22 clients
+        run: |
+          jq -r '.implementations[] | select(.draft_versions | index("draft-22")) | .roles.client.docker.image // empty' implementations.json |
+          grep '^ghcr.io/' | xargs -P 4 -n 1 sh -c 'docker pull -q "$1" || echo "Unavailable: $1"' sh
+      - name: Run xRelay matrix
+        run: ./run-interop-tests.sh --docker-only --relay xrelay
+      - name: Inspect TAP results
+        if: always()
+        run: |
+          source lib/tap-parser.sh
+          for log in results/*/*.log; do
+            parse_tap_file "$log" || tail -15 "$log"
+            echo "TAP_COUNT $(basename "$log") $TAP_PASSED $TAP_FAILED $TAP_SKIPPED"
+            grep -E 'not ok [0-9]' "$log" | head -60 || true
+          done
+          jq -c '.runs[]' results/*/summary.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: xrelay-results
+          path: results/
+          retention-days: 7
