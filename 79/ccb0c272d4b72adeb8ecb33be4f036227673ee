@@ -1,0 +1,22 @@
+.github/workflows/xrelay-test.yml
+  s_96c9f622e53bc4::t_3b1f76a2dc9a04 11-13,18-34,37-40,48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "79ccb0c272d4b72adeb8ecb33be4f036227673ee",
+  "prompts": {},
+  "sessions": {
+    "s_96c9f622e53bc4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29749-b17f-7793-bae3-8f90e77da877",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "WeiStaring <linweixing.lwx@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3b1f76a2dc9a04": 23
+  }
+}
