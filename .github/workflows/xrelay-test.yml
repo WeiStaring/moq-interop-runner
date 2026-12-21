@@ -8,15 +8,36 @@ jobs:
   interop:
     if: github.repository == 'WeiStaring/moq-interop-runner'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
+    env:
+      XRELAY_SHA: e7d3df48185c460b7e26adfdc9c598effde628b3
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: antgroup/xRelay
+          ref: ${{ env.XRELAY_SHA }}
+          path: xrelay-src
+          submodules: true
+          persist-credentials: false
+      - name: Build pinned xRelay locally without pushing
+        working-directory: xrelay-src
+        run: |
+          test "$(git rev-parse HEAD)" = "$XRELAY_SHA"
+          ./scripts/prepare_xquic.sh
+          ./scripts/prepare_libwebsockets.sh
+          docker build --platform linux/amd64 --target runtime \
+            --label "org.opencontainers.image.revision=$XRELAY_SHA" \
+            --build-arg "XRELAY_GIT_SHA=$XRELAY_SHA" \
+            -t ghcr.io/antgroup/xrelay:moq22 .
       - name: Build and check registration
         run: |
-          docker build -t xrelay-interop:latest -f adapters/xrelay/Dockerfile.relay adapters/xrelay
-          docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' xrelay-interop:latest
+          docker build --pull=false -t xrelay-interop:latest -f adapters/xrelay/Dockerfile.relay adapters/xrelay
+          revision=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' xrelay-interop:latest)
+          echo "Adapter revision: $revision"
+          test "$revision" = "$XRELAY_SHA"
           python3 -m pip install --quiet jsonschema
           ./validate-registration.sh --impl xrelay
           ./generate-certs.sh ./certs
@@ -24,6 +45,7 @@ jobs:
         run: |
           jq -r '.implementations[] | select(.draft_versions | index("draft-22")) | .roles.client.docker.image // empty' implementations.json |
           grep '^ghcr.io/' | xargs -P 4 -n 1 sh -c 'docker pull -q "$1" || echo "Unavailable: $1"' sh
+          docker images --digests --no-trunc
       - name: Run xRelay matrix
         run: ./run-interop-tests.sh --docker-only --relay xrelay
       - name: Inspect TAP results
