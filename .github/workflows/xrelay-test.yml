@@ -10,28 +10,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      XRELAY_SHA: e7d3df48185c460b7e26adfdc9c598effde628b3
+      XRELAY_SHA: 1b96bbf6d4f9d16457074d3c26a29054a2c6a5c9
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          repository: antgroup/xRelay
-          ref: ${{ env.XRELAY_SHA }}
-          path: xrelay-src
-          submodules: true
-          persist-credentials: false
-      - name: Build pinned xRelay locally without pushing
-        working-directory: xrelay-src
+      - name: Pull the published xRelay image and check its revision
         run: |
-          test "$(git rev-parse HEAD)" = "$XRELAY_SHA"
-          ./scripts/prepare_xquic.sh
-          ./scripts/prepare_libwebsockets.sh
-          docker build --platform linux/amd64 --target runtime \
-            --label "org.opencontainers.image.revision=$XRELAY_SHA" \
-            --build-arg "XRELAY_GIT_SHA=$XRELAY_SHA" \
-            -t ghcr.io/antgroup/xrelay:moq22 .
+          image=ghcr.io/antgroup/xrelay:moq22
+          docker pull --platform linux/amd64 "$image"
+          docker inspect --format '{{json .RepoDigests}}' "$image"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$XRELAY_SHA"
       - name: Build and check registration
         run: |
           docker build --pull=false -t xrelay-interop:latest -f adapters/xrelay/Dockerfile.relay adapters/xrelay
@@ -39,6 +28,7 @@ jobs:
           echo "Adapter revision: $revision"
           test "$revision" = "$XRELAY_SHA"
           python3 -m pip install --quiet jsonschema
+          python3 -m unittest lib/test/test_pr_smoke.py
           ./validate-registration.sh --impl xrelay
           ./generate-certs.sh ./certs
       - name: Pull draft-22 clients
@@ -46,6 +36,23 @@ jobs:
           jq -r '.implementations[] | select(.draft_versions | index("draft-22")) | .roles.client.docker.image // empty' implementations.json |
           grep '^ghcr.io/' | xargs -P 4 -n 1 sh -c 'docker pull -q "$1" || echo "Unavailable: $1"' sh
           docker images --digests --no-trunc
+      - name: Build moqxr with its draft-22 dependencies
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          checkout_source() {
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
+            git -C "$RUNNER_TEMP/$1" checkout -q --detach FETCH_HEAD
+          }
+          checkout_source moqy mondain/moqy 8260af9d1daf9a0c1324f0623829ca55c943f7c3
+          checkout_source moq5 openmoq/moq5 43f74cddd66c645d5114b91a5f81e5ab7bfb1b43
+          checkout_source picoquic private-octopus/picoquic 36f49b73d532369882d97474ac018655b6739a58
+          checkout_source picotls h2o/picotls e446233b4100ebcdec60901c05bfb7f4cd369c5d
+          git -C "$RUNNER_TEMP/picotls" submodule update --init --recursive --depth 1
+          ./builds/moqxr/build.sh --ref v0.4.10 \
+            --moqy-local "$RUNNER_TEMP/moqy" --moq5-local "$RUNNER_TEMP/moq5" \
+            --picoquic-local "$RUNNER_TEMP/picoquic" --picotls-local "$RUNNER_TEMP/picotls"
       - name: Run xRelay matrix
         run: ./run-interop-tests.sh --docker-only --relay xrelay
       - name: Inspect TAP results
